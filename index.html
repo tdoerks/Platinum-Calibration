@@ -8245,7 +8245,7 @@
         }
 
         function buildExampleSession(kind) {
-            const want = k => kind === 'all' || kind === k;
+            const want = k => kind === k || (kind === 'all' && k !== 'basic');
             const iso = d => d.toISOString().split('T')[0];
             const today = new Date();
             const plusMonths = n => { const d = new Date(today); d.setMonth(d.getMonth() + n); return iso(d); };
@@ -8364,7 +8364,7 @@
                 });
             }
 
-            if (want('other')) {
+            if (want('timer') || want('centrifuge') || want('temperature')) {
                 setVal('timerStandard', 'NIST official time (www.time.gov)');
                 setVal('timerTolPct', '1');
                 setVal('tachModel', 'DEMO Optical Tachometer TX-100');
@@ -8376,7 +8376,7 @@
                 setVal('refThermDue', plusMonths(10));
                 setVal('tempTolC', '2');
                 const mk = (type, d) => Object.assign(eqNewUnit(type), d);
-                timers.push(
+                if (want('timer')) timers.push(
                     mk('timer', { number: 'DEMO-TMR-001', serial: 'SN-EXAMPLE-T001', make: 'Example Instruments', model: 'Lab Timer 100', location: 'Room 101',
                                   points: [{ set: '30', asFound: '30.1', asLeft: '' }, { set: '120', asFound: '120.4', asLeft: '' }] }),
                     mk('timer', { number: 'DEMO-TMR-002', serial: 'SN-EXAMPLE-T002', make: 'Example Instruments', model: 'Lab Timer 100', location: 'Room 101',
@@ -8384,13 +8384,13 @@
                     mk('timer', { number: 'DEMO-TMR-003', serial: 'SN-EXAMPLE-T003', make: 'Example Instruments', model: 'Dual Timer 2', location: 'Room 102',
                                   points: [{ set: '30', asFound: '30.2', asLeft: '' }, { set: '120', asFound: '120.6', asLeft: '' }],
                                   comments: 'EXAMPLE DATA: battery replaced.' }));
-                centrifuges.push(
+                if (want('centrifuge')) centrifuges.push(
                     mk('centrifuge', { number: 'DEMO-CEN-001', serial: 'SN-EXAMPLE-C001', make: 'Example Instruments', model: 'MicroSpin 24', location: 'Room 101', maxRPM: '15000',
                                        points: [{ set: '3000', asFound: '3012', asLeft: '' }, { set: '8000', asFound: '7965', asLeft: '' }, { set: '13000', asFound: '12890', asLeft: '' }],
                                        comments: 'EXAMPLE DATA: rotor and lid seal inspected.' }),
                     mk('centrifuge', { number: 'DEMO-CEN-002', serial: 'SN-EXAMPLE-C002', make: 'Example Instruments', model: 'BenchSpin 6', location: 'Room 102', maxRPM: '6000',
                                        points: [{ set: '1000', asFound: '1006', asLeft: '' }, { set: '3000', asFound: '2981', asLeft: '' }, { set: '5000', asFound: '4962', asLeft: '' }] }));
-                temperatureDevices.push(
+                if (want('temperature')) temperatureDevices.push(
                     mk('temperature', { number: 'DEMO-THM-001', serial: 'SN-EXAMPLE-H001', make: 'Example Instruments', model: 'DigiTherm 5', location: 'Fridge 1', range: '-50 to 150 °C',
                                         points: [{ set: '0.9', asFound: '1.0', asLeft: '' }, { set: '88.3', asFound: '88.0', asLeft: '' }] }),
                     mk('temperature', { number: 'DEMO-THM-002', serial: 'SN-EXAMPLE-H002', make: 'Example Instruments', model: 'DigiTherm 5', location: 'Fridge 2', range: '-50 to 150 °C',
@@ -8415,7 +8415,7 @@
             updateAnalysis();
             if (typeof updateSummaryTable === 'function') updateSummaryTable();
 
-            const firstType = { platinum: 'platinum-pipette', basic: 'basic-pipette', balance: 'balance', other: 'timer' }[kind] || 'platinum-pipette';
+            const firstType = { platinum: 'platinum-pipette', basic: 'basic-pipette', balance: 'balance', timer: 'timer', centrifuge: 'centrifuge', temperature: 'temperature' }[kind] || 'platinum-pipette';
             const sel = document.getElementById('calibrationType');
             if (sel) sel.value = firstType;
             switchCalibrationType(firstType);
@@ -9928,9 +9928,9 @@
         }
 
         // BALANCE CERTIFICATE GENERATION
-        function generateBalanceCertificate(balanceId) {
+        function balanceCertificateDocument(balanceId) {
             const balance = balances.find(b => b.id === balanceId);
-            if (!balance) return;
+            if (!balance) return '';
 
             const sessionInfo = getSessionInfo();
 
@@ -9938,12 +9938,12 @@
             const calcDev = (displayed, certified) => {
                 if (!displayed || !certified) return '';
                 const dev = parseFloat(displayed) - parseFloat(certified);
-                return dev.toFixed(4);
+                const txt = dev.toFixed(4);
+                return txt === '-0.0000' ? '0.0000' : txt;   // no negative zero on certificates
             };
 
-            // Open print window with certificate
-            const printWindow = window.open('', '_blank');
-            printWindow.document.write(`
+            // Full certificate document (also embedded by the all-certificates package)
+            return (`
                 <!DOCTYPE html>
                 <html>
                 <head>
@@ -10331,6 +10331,14 @@
                 </body>
                 </html>
             `);
+        }
+
+        function generateBalanceCertificate(balanceId) {
+            const html = balanceCertificateDocument(balanceId);
+            if (!html) return;
+            const printWindow = window.open('', '_blank');
+            if (!printWindow) { showAlert('Pop-up blocked. Allow pop-ups for this site to open certificates.', 'Pop-up Blocked'); return; }
+            printWindow.document.write(html);
             printWindow.document.close();
         }
 
@@ -10893,6 +10901,117 @@
             if (!list.length) { showAlert('Add at least one centrifuge first.', 'No Centrifuges'); return; }
             eqOpenCertWindow('Centrifuge Calibration Certificate',
                 list.map(u => eqCentrifugePage(u, centrifuges.indexOf(u))).join(''));
+        }
+
+
+        // ---------- All certificates in one document (summary page + every certificate) ----------
+        function eqScopeCss(css, scope) {
+            css = css.replace(/\/\*[\s\S]*?\*\//g, '');
+            let out = '', i = 0;
+            while (i < css.length) {
+                const open = css.indexOf('{', i);
+                if (open < 0) break;
+                const sel = css.slice(i, open).trim();
+                let depth = 1, j = open + 1;
+                while (j < css.length && depth) { if (css[j] === '{') depth++; else if (css[j] === '}') depth--; j++; }
+                const inner = css.slice(open + 1, j - 1);
+                if (sel.startsWith('@media')) out += `${sel}{${eqScopeCss(inner, scope)}}`;
+                else if (!sel.startsWith('@')) {
+                    out += sel.split(',').map(x => {
+                        x = x.trim();
+                        return /^(html|body)$/.test(x) ? scope : `${scope} ${x.replace(/^(html|body)\s+/, '')}`;
+                    }).join(', ') + `{${inner}}`;
+                }
+                i = j;
+            }
+            return out;
+        }
+
+        function eqAllItems() {
+            const items = [];
+            pipettes.forEach(p => {
+                const basic = p.serviceLevel === 'basic';
+                const res = basic ? (p.passFail || 'PENDING') : (p.status || 'pending').toUpperCase();
+                items.push({ type: basic ? 'Pipette (Basic)' : 'Pipette (Platinum)', id: p.number, serial: p.serial,
+                             mm: basic ? (p.makeModel || '') + (p.maxVolume ? ' · ' + p.maxVolume : '') : [p.brand, p.pipetteModel, p.model].filter(Boolean).join(' '),
+                             result: res, cert: basic ? 'Basic Pipette Report' : 'Pipette Calibration Certificate' });
+            });
+            balances.forEach(b => items.push({ type: 'Balance', id: b.number, serial: b.serial, mm: [b.make, b.model].filter(Boolean).join(' '),
+                                               result: b.passFail || 'PENDING', cert: 'Balance Certificate' }));
+            [['timer', 'Timer', 'Timer Certificate'], ['centrifuge', 'Centrifuge', 'Centrifuge Certificate'], ['temperature', 'Thermometer', 'Temperature Certificate']]
+                .forEach(([t, label, cert]) => eqList(t).forEach(u => items.push({ type: label, id: u.number, serial: u.serial,
+                    mm: [u.make, u.model].filter(Boolean).join(' '), result: eqStatus(t, eqEnsurePoints(t, u)), cert })));
+            return items;
+        }
+
+        function eqSummaryPage(items) {
+            const certNo = eqCertNumber('WO');
+            const counts = {};
+            items.forEach(it => { counts[it.type] = (counts[it.type] || 0) + 1; });
+            const passN = items.filter(it => it.result === 'PASS').length, failN = items.filter(it => it.result === 'FAIL').length;
+            const rows = items.map((it, n) => `<tr><td>${n + 1}</td><td class="l">${eqEsc(it.type)}</td><td class="l">${eqEsc(it.id || '—')}</td>
+                <td class="l">${eqEsc(it.serial || '—')}</td><td class="l">${eqEsc(it.mm || '—')}</td>
+                <td class="${it.result === 'PASS' ? 'pass' : it.result === 'FAIL' ? 'fail' : ''}">${eqEsc(it.result)}</td><td class="l">${eqEsc(it.cert)}</td></tr>`).join('');
+            const countTxt = Object.entries(counts).map(([k, v]) => `${v} ${eqEsc(k)}`).join(' &middot; ');
+            return `<div class="page">
+                ${eqCertHeader('CALIBRATION SERVICE SUMMARY', 'Summary of all equipment serviced on this work order', certNo)}
+                <div class="grid">${eqCustomerBox()}${eqCalBox(`<tr><td class="k">Items Serviced</td><td>${items.length} (${passN} pass${failN ? `, ${failN} fail` : ''})</td></tr>`)}</div>
+                <div class="note" style="margin-top:0;">${countTxt || 'No equipment entered'}</div>
+                <div class="sec">Equipment Serviced</div>
+                <table class="res"><thead><tr><th>#</th><th>Type</th><th>Equipment ID</th><th>Serial No.</th><th>Make / Model</th><th>Result</th><th>Certificate</th></tr></thead>
+                    <tbody>${rows || '<tr><td colspan="7">No equipment entered</td></tr>'}</tbody></table>
+                ${eqSignAndFoot(certNo, `Individual calibration certificates for each item follow this summary.`)}
+            </div>`;
+        }
+
+        function printAllCertificates() {
+            const items = eqAllItems();
+            if (!items.length) { showAlert('Add some equipment first.', 'Nothing to Print'); return; }
+            const pages = [eqSummaryPage(items)];
+            let extraCss = '';
+
+            // Pipette reports are rendered into the Report tab; capture them, then restore it.
+            const rc = document.getElementById('reportContent');
+            const savedHtml = rc ? rc.innerHTML : '';
+            const allPipettes = pipettes;
+            const plat = allPipettes.filter(p => p.serviceLevel === 'platinum' || !p.serviceLevel);
+            const basic = allPipettes.filter(p => p.serviceLevel === 'basic');
+            try {
+                if (rc && plat.length) { pipettes = plat; generatePlatinumReport(); pages.push(`<div class="page pip-report">${rc.innerHTML}</div>`); }
+                if (rc && basic.length) { pipettes = allPipettes; generateBasicReport(); pages.push(`<div class="page pip-report">${rc.innerHTML}</div>`); }
+            } finally {
+                pipettes = allPipettes;
+                if (rc) rc.innerHTML = savedHtml;
+            }
+
+            balances.forEach(b => {
+                const doc = new DOMParser().parseFromString(balanceCertificateDocument(b.id), 'text/html');
+                if (!extraCss) extraCss = eqScopeCss(doc.querySelector('style')?.textContent || '', '.bal-cert');
+                doc.querySelectorAll('.example-banner, .example-watermark, .no-print, script').forEach(e => e.remove());
+                pages.push(`<div class="page bal-cert">${doc.body.innerHTML}</div>`);
+            });
+            if (timers.length) pages.push(eqBulkCertificatePage('timer'));
+            centrifuges.forEach((u, n) => pages.push(eqCentrifugePage(u, n)));
+            if (temperatureDevices.length) pages.push(eqBulkCertificatePage('temperature'));
+
+            const s = getSessionInfo();
+            eqOpenCertWindow(`Calibration Certificates - ${s.client || 'Customer'} - ${s.calDate || ''}`,
+                             `<style>${extraCss} .pip-report { max-width: 7.5in; }</style>` + pages.join(''));
+        }
+
+        function emailAllCertificates() {
+            const s = getSessionInfo();
+            const items = eqAllItems();
+            const passN = items.filter(it => it.result === 'PASS').length;
+            const subject = `Calibration certificates - ${s.client || ''} - ${s.workOrderNo || s.calDate || ''}`.trim();
+            const lines = [
+                `Hello${s.pi ? ' ' + s.pi : ''},`, '',
+                `Attached are the calibration certificates for the ${items.length} item(s) serviced on ${eqFmtDate(s.calDate)} (${passN} passed).`, '',
+                ...Object.entries(items.reduce((a, it) => (a[it.type] = (a[it.type] || 0) + 1, a), {})).map(([k, v]) => `  - ${v} x ${k}`), '',
+                `Work order: ${s.workOrderNo || '-'}`, `Next calibration due: ${eqFmtDate(s.dueDate)}`, '',
+                'Thank you,', s.technician || '', CI_COMPANY.name, CI_COMPANY.phone
+            ];
+            window.location.href = `mailto:${encodeURIComponent(s.contactEmail || '')}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(lines.join('\n'))}`;
         }
 
         function eqSettingsChanged(type) {
@@ -11788,7 +11907,10 @@
                         <option value="platinum">Platinum pipette report</option>
                         <option value="basic">Basic pipette report</option>
                         <option value="balance">Balance certificate</option>
-                        <option value="other">Timers, centrifuges, thermometers</option>
+                        <option value="timer">Timer certificate</option>
+                        <option value="centrifuge">Centrifuge certificate</option>
+                        <option value="temperature">Thermometer certificate</option>
+                        <option value="all">Everything (all certificates)</option>
                     </select>
                     <button class="btn btn-secondary" onclick="loadExampleReport(document.getElementById('exampleKind').value)" title="Fill a new session with fake, passing example data (reports are watermarked SAMPLE)">🧪 Load Example</button>
                 </div>
@@ -12122,6 +12244,11 @@
             <h2>📄 Calibration Report</h2>
 
             <div style="margin-bottom: 20px;">
+                <div style="background:#eef6ee;border:1px solid #b7dfb9;border-radius:8px;padding:10px 12px;margin-bottom:12px;display:flex;flex-wrap:wrap;gap:8px;align-items:center;">
+                    <strong style="margin-right:6px;">All equipment, one document:</strong>
+                    <button class="btn btn-success" onclick="printAllCertificates()" title="Summary page + every certificate in this session, ready to save as one PDF">📦 All Certificates (one PDF)</button>
+                    <button class="btn btn-secondary" onclick="emailAllCertificates()" title="Open an email to the contact; attach the saved PDF">✉️ Email Customer</button>
+                </div>
                 <button class="btn btn-primary" onclick="generateReport()">📄 Generate Report</button>
                 <button class="btn btn-success" onclick="downloadPDF()">📄 Download PDF</button>
                 <button class="btn btn-secondary" onclick="printReport()">🖨️ Print</button>
