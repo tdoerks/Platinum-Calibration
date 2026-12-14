@@ -8204,6 +8204,205 @@
             updateAnalysis();
         }
 
+        // ========== Example Reports (demo data for customers) ==========
+        // Fills a fresh session with clearly fake, passing data for each report type so
+        // sample certificates can be shown to customers. Every report and balance
+        // certificate generated while the client name starts with "EXAMPLE" carries a
+        // SAMPLE watermark and a "not a calibration record" banner.
+        const EXAMPLE_CLIENT = 'EXAMPLE LAB (Sample Report)';
+
+        function isExampleSession() {
+            return (document.getElementById('client')?.value || '').trim().toUpperCase().startsWith('EXAMPLE');
+        }
+
+        function exampleWatermarkHTML() {
+            if (!isExampleSession()) return '';
+            return `
+                <div class="example-banner" style="background: #fff3cd; border: 2px solid #d9534f; color: #a94442; padding: 10px 14px; margin-bottom: 18px; border-radius: 6px; font-weight: 700; text-align: center; -webkit-print-color-adjust: exact; print-color-adjust: exact;">
+                    SAMPLE REPORT &mdash; example data for demonstration only. This is not a calibration record.
+                </div>
+                <div class="example-watermark" aria-hidden="true" style="position: fixed; top: 0; left: 0; right: 0; bottom: 0; display: flex; align-items: center; justify-content: center; pointer-events: none; z-index: 9999;">
+                    <span style="transform: rotate(-30deg); font: 800 120px Arial, sans-serif; letter-spacing: 12px; color: rgba(200, 0, 0, 0.12); -webkit-print-color-adjust: exact; print-color-adjust: exact;">SAMPLE</span>
+                </div>`;
+        }
+
+        function loadExampleReport(kind) {
+            const hasData = pipettes.length || balances.length || timers.length ||
+                            centrifuges.length || temperatureDevices.length;
+            const go = () => {
+                if (hasData) autoSave();   // keep the current session in History
+                buildExampleSession(kind || 'platinum');
+            };
+            if (hasData && !isExampleSession()) {
+                showConfirm('Load example data? Your current session will be saved to History first.', 'Load Example', go);
+            } else {
+                go();
+            }
+        }
+
+        function buildExampleSession(kind) {
+            const want = k => kind === 'all' || kind === k;
+            const iso = d => d.toISOString().split('T')[0];
+            const today = new Date();
+            const plusMonths = n => { const d = new Date(today); d.setMonth(d.getMonth() + n); return iso(d); };
+            const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = v; };
+
+            // Fresh session (the previous one was saved by loadExampleReport)
+            currentSessionId = null;
+            pipettes = []; balances = []; timers = []; centrifuges = []; temperatureDevices = [];
+            currentPipetteId = 0; currentBalanceId = 0; currentTimerId = 0;
+            currentCentrifugeId = 0; currentTemperatureDeviceId = 0;
+            ['platinumPipettesContainer', 'basicPipettesContainer', 'balancesList', 'timersList',
+             'centrifugesList', 'temperatureDevicesList'].forEach(id => {
+                const el = document.getElementById(id); if (el) el.innerHTML = '';
+            });
+
+            // Obviously fake session info
+            setVal('client', EXAMPLE_CLIENT);
+            setVal('location', 'Example University, Room 101');
+            setVal('address', '123 Sample Street, Anytown, KS 00000');
+            setVal('technician', 'XX');
+            setVal('pi', 'Dr. Sample Example');
+            setVal('calDate', iso(today));
+            setVal('serviceDate', iso(today));
+            setVal('dueDate', plusMonths(12));
+            setVal('frequency', 'A');
+            setVal('invoiceCounter', '1');
+            setVal('temperature', '21.5');
+            setVal('humidity', '45');
+            setVal('pressure', '98.5');
+            setVal('balanceSerial', 'DEMO-BAL-REF-01');
+            setVal('balanceCalDate', plusMonths(-1));
+            setVal('balanceDueDate', plusMonths(11));
+            setVal('serviceLevel', kind === 'basic' ? 'basic' : 'platinum');
+            if (typeof generateWorkOrderAndInvoice === 'function') generateWorkOrderAndInvoice();
+
+            // Platinum: raw readings = nominal / Z so the environment-corrected means land on
+            // nominal (as left) or ~0.4% low (as found) — both pass ISO 8655.
+            if (want('platinum')) {
+                const z = calculateZFactor(21.5, 98.5, 45);
+                const reads = (nominal, offsets) => offsets.map(o =>
+                    +(nominal / z * (1 + o)).toFixed(nominal < 10 ? 3 : nominal < 100 ? 2 : 1));
+                const asFoundOffsets = [-0.0040, -0.0032, -0.0045, -0.0036];
+                const asLeftOffsets  = [-0.0005, 0.0003, -0.0002, 0.0004];
+                [
+                    { number: 'DEMO-PIP-001', brand: 'Eppendorf', pipetteModel: 'Research Plus', serial: 'SN-EXAMPLE-0001', model: 'P-100', volume: 100 },
+                    { number: 'DEMO-PIP-002', brand: 'Gilson', pipetteModel: 'Pipetman P', serial: 'SN-EXAMPLE-0002', model: 'P-1000', volume: 1000 },
+                    { number: 'DEMO-PIP-003', brand: 'Rainin', pipetteModel: 'Pipet-Lite XLS', serial: 'SN-EXAMPLE-0003', model: 'P-10', volume: 10 }
+                ].forEach(d => {
+                    currentPipetteId++;
+                    const m = { asFound: {}, asLeft: {} };
+                    ['low', 'mid', 'high'].forEach(pt => {
+                        const nominal = getNominalVolume(pt, d.model);
+                        m.asFound[pt] = reads(nominal, asFoundOffsets);
+                        m.asLeft[pt]  = reads(nominal, asLeftOffsets);
+                    });
+                    pipettes.push({
+                        id: currentPipetteId, serviceLevel: 'platinum', status: 'pending',
+                        ...d, testVolume: d.volume, channelType: 'single', channelCount: 1,
+                        measurements: m, statusAsFound: 'pending', statusAsLeft: 'pending',
+                        adjustments: { SE: '*', COR: '', G: '', SH: '', FR: '', O: '', OTHER: '' },
+                        comments: 'EXAMPLE DATA: inspected, cleaned and verified within ISO 8655 limits.'
+                    });
+                });
+            }
+
+            if (want('basic')) {
+                [
+                    { number: 'DEMO-PIP-101', serial: 'SN-EXAMPLE-0101', makeModel: 'Eppendorf Research Plus', brand: 'Eppendorf',
+                      model: 'P-200', volume: 200, maxVolume: '200 μL', finalVolumes: ['199.85', '200.12', '199.94', '200.06'],
+                      adjustments: { SE: 'X', COR: '', G: 'K', SH: '', FR: '', O: '', OTHER: '' },
+                      comments: 'EXAMPLE DATA: seal replaced and greased; in spec after service.' },
+                    { number: 'DEMO-PIP-102', serial: 'SN-EXAMPLE-0102', makeModel: 'Thermo Finnpipette', brand: 'Thermo',
+                      model: 'P-1000', volume: 1000, maxVolume: '1000 μL', finalVolumes: ['999.2', '1000.4', '999.7', '1000.1'],
+                      adjustments: { SE: '*', COR: '', G: '', SH: '', FR: '', O: '', OTHER: '' },
+                      comments: 'EXAMPLE DATA: inspected; no adjustment required.' }
+                ].forEach(d => {
+                    currentPipetteId++;
+                    pipettes.push({
+                        id: currentPipetteId, serviceLevel: 'basic', pipetteModel: '', testVolume: d.volume,
+                        channelType: 'single', channelCount: 1,
+                        measurements: { asFound: { low: ['', '', '', ''], mid: ['', '', '', ''], high: ['', '', '', ''] },
+                                        asLeft:  { low: ['', '', '', ''], mid: ['', '', '', ''], high: ['', '', '', ''] } },
+                        ...d, inSpec: true, outSpec: false, passFail: 'PASS', status: 'pass'
+                    });
+                });
+            }
+
+            if (want('balance')) {
+                addBalance();
+                const b = balances[balances.length - 1];
+                const fmt = (cert, delta) => (parseFloat(cert) + delta).toFixed(4);
+                Object.assign(b, {
+                    number: 'DEMO-BAL-001', serial: 'SN-EXAMPLE-B001', make: 'Example Instruments', model: 'XB-220A',
+                    capacity: '220 g', readability: '0.0001 g', customer: EXAMPLE_CLIENT,
+                    location: 'Example University', building: 'Room 101',
+                    calDate: iso(today), dueDate: plusMonths(12), calInterval: '12',
+                    weightsUsed: 'DEMO Class E2 weight set (example cert. EX-0001)',
+                    ecc1_nominal: '5', ecc1_certified: '5.0000108',
+                    ecc2_nominal: '20', ecc2_certified: '20.0000210',
+                    sens1_nominal: '100mg', sens1_certified: '0.1000007',
+                    sens2_nominal: '200g', sens2_certified: '200.00012',
+                    sens1_asFound_without: '0.0000', sens1_asFound_with: '0.1001',
+                    sens1_asLeft_without: '0.0000', sens1_asLeft_with: '0.1000',
+                    sens2_asFound_without: '0.0000', sens2_asFound_with: '200.0004',
+                    sens2_asLeft_without: '0.0000', sens2_asLeft_with: '200.0001',
+                    passFail: 'PASS',
+                    comments: 'EXAMPLE DATA: leveled and cleaned; eccentricity and sensitivity within tolerance.'
+                });
+                const foundDelta = { center: 0.0001, leftFront: 0.0002, leftRear: 0.0001, rightRear: 0.0002, rightFront: 0.0001 };
+                ['ecc1', 'ecc2'].forEach(w => {
+                    Object.keys(foundDelta).forEach(pos => {
+                        b[`${w}_${pos}_asFound`] = fmt(b[`${w}_certified`], foundDelta[pos]);
+                        b[`${w}_${pos}_asLeft`]  = fmt(b[`${w}_certified`], pos === 'center' ? 0 : 0.0001);
+                    });
+                });
+            }
+
+            if (want('other')) {
+                addTimer();
+                Object.assign(timers[timers.length - 1], {
+                    number: 'DEMO-TMR-001', serial: 'SN-EXAMPLE-T001', make: 'Example Instruments', model: 'Lab Timer 100',
+                    nominalTime: '60:00', asFoundReading: '60:01', asLeftReading: '60:00', accuracy: '±0.03%',
+                    passFail: 'PASS', comments: 'EXAMPLE DATA: verified against a NIST-traceable time reference.'
+                });
+                addCentrifuge();
+                Object.assign(centrifuges[centrifuges.length - 1], {
+                    number: 'DEMO-CEN-001', serial: 'SN-EXAMPLE-C001', make: 'Example Instruments', model: 'MicroSpin 24',
+                    maxRPM: '15000', testRPM: '10000', asFoundRPM: '10030', asLeftRPM: '10010', accuracy: '±0.3%',
+                    passFail: 'PASS', comments: 'EXAMPLE DATA: speed verified with a calibrated optical tachometer.'
+                });
+                addTemperatureDevice();
+                Object.assign(temperatureDevices[temperatureDevices.length - 1], {
+                    number: 'DEMO-THM-001', serial: 'SN-EXAMPLE-H001', make: 'Example Instruments', model: 'DigiTherm 5',
+                    range: '-50 to 150 °C', testPoint: '37.0 °C', asFoundReading: '37.2 °C', asLeftReading: '37.0 °C',
+                    accuracy: '±0.5 °C', passFail: 'PASS', comments: 'EXAMPLE DATA: compared against a calibrated reference thermometer.'
+                });
+            }
+
+            // Render and validate everything
+            pipettes.forEach(p => {
+                renderPipette(p);
+                if (p.serviceLevel === 'platinum') {
+                    ['asFound', 'asLeft'].forEach(c => ['low', 'mid', 'high'].forEach(pt => validateMeasurement(p.id, c, pt)));
+                    updateOverallStatus(p.id);
+                }
+            });
+            renderBalances(); renderTimers(); renderCentrifuges(); renderTemperatureDevices();
+            updateProgress();
+            updateAnalysis();
+            if (typeof updateSummaryTable === 'function') updateSummaryTable();
+
+            const firstType = { platinum: 'platinum-pipette', basic: 'basic-pipette', balance: 'balance', other: 'timer' }[kind] || 'platinum-pipette';
+            const sel = document.getElementById('calibrationType');
+            if (sel) sel.value = firstType;
+            switchCalibrationType(firstType);
+            debouncedAutoSave();
+
+            showAlert('Example data loaded. Reports and balance certificates will be watermarked "SAMPLE" while the client is "' +
+                      EXAMPLE_CLIENT + '". Start a New Session before doing real work.', 'Example Loaded');
+        }
+
         function getSessionInfo() {
             return {
                 serviceLevel: document.getElementById('serviceLevel')?.value || 'platinum',
@@ -8247,6 +8446,7 @@
                 // Mixed - generate combined report
                 generateMixedReport();
             }
+            reportContent.insertAdjacentHTML('afterbegin', exampleWatermarkHTML());
         }
 
         function generatePlatinumReport() {
@@ -9838,6 +10038,7 @@
                     </style>
                 </head>
                 <body>
+                    ${exampleWatermarkHTML()}
                     <button class="print-btn no-print" onclick="window.print()">🖨️ Print Certificate</button>
 
                     <h1>⚖️ ANALYTICAL BALANCE</h1>
@@ -11368,6 +11569,13 @@
                 <div>
                     <button class="btn btn-success" onclick="newSession()">🆕 New Session</button>
                     <button class="btn btn-primary" onclick="importFromFile()">📥 Import JSON</button>
+                    <select id="exampleKind" title="Example data for sample reports" style="padding: 8px 10px; border-radius: 6px; border: 1px solid #ccc; margin-left: 8px;">
+                        <option value="platinum">Platinum pipette report</option>
+                        <option value="basic">Basic pipette report</option>
+                        <option value="balance">Balance certificate</option>
+                        <option value="other">Timer, centrifuge, thermometer</option>
+                    </select>
+                    <button class="btn btn-secondary" onclick="loadExampleReport(document.getElementById('exampleKind').value)" title="Fill a new session with fake, passing example data (reports are watermarked SAMPLE)">🧪 Load Example</button>
                 </div>
             </div>
 
@@ -11501,7 +11709,7 @@
                     <div style="display: flex; gap: 10px;">
                         <button class="btn btn-primary" onclick="addPipette()">+ Add Pipette</button>
                         <button class="btn btn-secondary" onclick="copyFromPrevious()" id="copyPrevBtnPlatinum" style="display: none;">📋 Copy from Previous</button>
-                        <button class="btn btn-success" onclick="autoFillSampleData()">📊 Load Sample Data</button>
+                        <button class="btn btn-success" onclick="loadExampleReport('platinum')" title="Fill a new session with fake, passing example data">📊 Load Example</button>
                     </div>
                 </div>
 
@@ -11542,7 +11750,7 @@
                     <div style="display: flex; gap: 10px;">
                         <button class="btn btn-primary" onclick="addPipette()">+ Add Pipette</button>
                         <button class="btn btn-secondary" onclick="copyFromPrevious()" id="copyPrevBtnBasic" style="display: none;">📋 Copy from Previous</button>
-                        <button class="btn btn-success" onclick="autoFillSampleData()">📊 Load Sample Data</button>
+                        <button class="btn btn-success" onclick="loadExampleReport('basic')" title="Fill a new session with fake, passing example data">📊 Load Example</button>
                     </div>
                 </div>
 
